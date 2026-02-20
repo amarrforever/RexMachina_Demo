@@ -83,6 +83,30 @@ tr:hover {
   border-top: 2px solid #ccc;
 }
 
+/* Hide action buttons by default */
+.net-actions,
+.row-action {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+/* Show actions when hovering row */
+tr:hover .row-action {
+  opacity: 1;
+}
+
+/* Show net actions when hovering net row */
+.net-row:hover .net-actions {
+  opacity: 1;
+}
+
+/* Optional subtle styling */
+.action-btn {
+  padding: 4px 8px;
+  margin-left: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
 </style>
 </head>
 <body>
@@ -281,7 +305,30 @@ function renderSuggested() {
   const head = document.getElementById("table-head");
   const body = document.getElementById("table-body");
 
-  head.innerHTML = buildTableHeader();
+  head.innerHTML = `
+    <tr>
+      <th>RecID</th>
+      <th>Side</th>
+      <th>Currency</th>
+      <th>Ledger Account</th>
+      <th>Statement Account</th>
+      <th>Amount</th>
+      <th>Debit/Credit</th>
+      <th>Value Date</th>
+      <th>Post Date</th>
+      <th>Age</th>
+      <th>Ref1</th>
+      <th>Ref2</th>
+      <th>Ref3</th>
+      <th>Ref4</th>
+      <th>Ref5</th>
+      <th>Counterparty</th>
+      <th>Beneficiary</th>
+      <th>Trade Details</th>
+      <th>Action</th>
+    </tr>
+  `;
+
   body.innerHTML = "";
 
   const suggestedRows = fullData.filter(r => r.suggestedMatch === "Yes");
@@ -295,30 +342,96 @@ function renderSuggested() {
     groupMap[r.groupId].push(r);
   });
 
-  Object.keys(groupMap).forEach(groupId => {
+  Object.values(groupMap).forEach(groupRows => {
 
-    const rows = groupMap[groupId];
     let net = 0;
 
-    rows.forEach(r => {
+    groupRows.forEach((r, index) => {
 
       net += r.amount;
 
       const tr = document.createElement("tr");
-      tr.innerHTML = buildRow(r);
+
+      tr.innerHTML = `
+        <td>${index === 0 ? "▶ " : ""}${r.recId}</td>
+        <td>${r.recordSide}</td>
+        <td>${r.currency}</td>
+        <td>${r.ledgerAccount}</td>
+        <td>${r.statementAccount}</td>
+        <td>${r.amount}</td>
+        <td>${r.debitCredit}</td>
+        <td>${r.valueDate}</td>
+        <td>${r.postDate}</td>
+        <td>${r.age}</td>
+        <td>${r.reference_1}</td>
+        <td>${r.reference_2}</td>
+        <td>${r.reference_3}</td>
+        <td>${r.reference_4}</td>
+        <td>${r.reference_5}</td>
+        <td>${r.counterpartyName}</td>
+        <td>${r.beneficiaryDetails}</td>
+        <td>${r.tradeDetails}</td>
+        <td>
+          <button class="row-action action-btn"
+            onclick="allocateRecord('${r.recId}')">
+            Allocate
+          </button>
+        </td>
+      `;
+
       body.appendChild(tr);
     });
 
+    // Net row with hover-only buttons
     const totalRow = document.createElement("tr");
-    totalRow.classList.add("group-total");
+    totalRow.classList.add("net-row");
+    totalRow.style.backgroundColor = "#fafafa";
+    totalRow.style.borderTop = "2px solid #ccc";
 
     totalRow.innerHTML = `
-      <td colspan="6">Group ${groupId} Net</td>
-      <td colspan="17">${net}</td>
+      <td colspan="5"><strong>Net Amount</strong></td>
+      <td colspan="2"><strong>${net}</strong></td>
+      <td colspan="12">
+        <span class="net-actions">
+          <button class="action-btn"
+            onclick="approveGroup('${groupRows[0].groupId}')">
+            Approve
+          </button>
+          <button class="action-btn"
+            onclick="rejectGroup('${groupRows[0].groupId}')">
+            Reject
+          </button>
+        </span>
+      </td>
     `;
 
     body.appendChild(totalRow);
+
+    const divider = document.createElement("tr");
+    divider.innerHTML = `<td colspan="19" style="border-bottom:2px solid #ddd;"></td>`;
+    body.appendChild(divider);
+
   });
+}
+
+function approveGroup(groupId) {
+  alert("Approved Group " + groupId);
+}
+
+function rejectGroup(groupId) {
+  alert("Rejected Group " + groupId);
+}
+
+function allocateRecord(recId) {
+  alert("Allocate record " + recId);
+}
+
+function approveGroup(groupId) {
+  alert("Approved Group " + groupId);
+}
+
+function rejectGroup(groupId) {
+  alert("Rejected Group " + groupId);
 }
 
 </script>
