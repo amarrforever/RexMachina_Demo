@@ -1,62 +1,327 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Reconciliation – Intelligent Workflow</title>
-  <link rel="stylesheet" href="styles.css" />
+<meta charset="UTF-8">
+<title>Nostro Reconciliation – Demo</title>
+
+<style>
+
+body {
+  font-family: Arial, sans-serif;
+  margin: 0;
+  background-color: #f4f6f8;
+}
+
+header {
+  background: #ffffff;
+  padding: 16px 24px;
+  border-bottom: 1px solid #ddd;
+  display: flex;
+  justify-content: space-between;
+}
+
+nav {
+  background: #ffffff;
+  padding: 10px 24px;
+  border-bottom: 1px solid #ddd;
+}
+
+nav button {
+  margin-right: 10px;
+  padding: 8px 12px;
+  border: 1px solid #ccc;
+  background: #fff;
+  cursor: pointer;
+}
+
+.active-tab {
+  background-color: #e8f4ff;
+  border-color: #0073e6;
+}
+
+.container {
+  padding: 20px;
+}
+
+.table-wrapper {
+  background: #ffffff;
+  border: 1px solid #ddd;
+  height: 550px;
+  overflow-y: scroll;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+th, td {
+  padding: 6px;
+  border-bottom: 1px solid #eee;
+  text-align: left;
+  white-space: nowrap;
+}
+
+th {
+  background-color: #fafafa;
+  position: sticky;
+  top: 0;
+}
+
+tr:hover {
+  background-color: #f5f5f5;
+}
+
+.suggested-highlight {
+  background-color: #e8f4ff;
+}
+
+.group-total {
+  background-color: #fafafa;
+  font-weight: bold;
+  border-top: 2px solid #ccc;
+}
+
+</style>
 </head>
 <body>
 
-  <!-- HEADER -->
-  <header class="header">
-    <div>
-      <h1>Reconciliation: XYZ</h1>
-      <div class="meta">
-        <span>Total Unmatched: <strong id="total-count">845</strong></span>
-        <span>Auto-Matched: <strong id="auto-count">0</strong></span>
-        <span>Grouped: <strong id="group-count">0</strong></span>
-      </div>
-    </div>
+<header>
+  <div><strong>Reconciliation:</strong> XYZ Nostro</div>
+  <div id="summary-info">Loading...</div>
+</header>
 
-    <!-- CONTROL PANEL -->
-    <div class="controls">
-      <button id="state-today">Today</button>
-      <button id="state-historical">Apply Historical Pattern Memory</button>
-      <button id="state-grouped">Show Structural Groups</button>
-    </div>
-  </header>
+<nav>
+  <button id="btn-unmatched" class="active-tab">Unmatched</button>
+  <button id="btn-suggested">Suggested Matches</button>
+</nav>
 
-  <!-- MAIN CONTENT -->
-  <main class="layout">
+<div class="container">
+  <div class="table-wrapper">
+    <table>
+      <thead id="table-head"></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+  </div>
+</div>
 
-    <!-- LEFT PANEL: TABLE VIEW -->
-    <section class="table-panel">
-      <h2 id="table-title">Unmatched Transactions</h2>
-      <div class="table-container">
-        <table id="data-table">
-          <thead>
-            <tr id="table-head-row">
-              <!-- dynamically injected -->
-            </tr>
-          </thead>
-          <tbody id="table-body">
-            <!-- dynamically injected -->
-          </tbody>
-        </table>
-      </div>
-    </section>
+<script>
 
-    <!-- RIGHT PANEL: CONTEXT / INSIGHT -->
-    <aside class="insight-panel">
-      <h2>Pattern Insight</h2>
-      <div id="insight-content">
-        <p>No pattern selected.</p>
-      </div>
-    </aside>
+let fullData = [];
+let currentTab = "unmatched";
 
-  </main>
+const btnUnmatched = document.getElementById("btn-unmatched");
+const btnSuggested = document.getElementById("btn-suggested");
 
-  <script src="script.js"></script>
+btnUnmatched.onclick = () => switchTab("unmatched");
+btnSuggested.onclick = () => switchTab("suggested");
+
+fetch("demodata/output/nostro-demo.json")
+  .then(res => res.json())
+  .then(data => {
+    fullData = data;
+    updateSummary();
+    renderUnmatched();
+  });
+
+  function updateSummary() {
+
+    const totalRecords = fullData.length;
+
+    const suggestedRecords = fullData.filter(r =>
+      r.suggestedMatch === "Yes"
+    ).length;
+
+    document.getElementById("summary-info").innerText =
+      `Total Records: ${totalRecords} | Suggested Records: ${suggestedRecords}`;
+  }
+
+function switchTab(tab) {
+
+  currentTab = tab;
+
+  btnUnmatched.classList.remove("active-tab");
+  btnSuggested.classList.remove("active-tab");
+
+  if (tab === "unmatched") {
+    btnUnmatched.classList.add("active-tab");
+    renderUnmatched();
+  } else {
+    btnSuggested.classList.add("active-tab");
+    renderSuggested();
+  }
+}
+
+function buildTableHeader() {
+
+  return `
+    <tr>
+      <th>RecID</th>
+      <th>GroupID</th>
+      <th>Side</th>
+      <th>Currency</th>
+      <th>Ledger Account</th>
+      <th>Statement Account</th>
+      <th>Amount</th>
+      <th>Debit/Credit</th>
+      <th>Value Date</th>
+      <th>Post Date</th>
+      <th>Age</th>
+      <th>Ref1</th>
+      <th>Ref2</th>
+      <th>Ref3</th>
+      <th>Ref4</th>
+      <th>Ref5</th>
+      <th>Counterparty</th>
+      <th>Beneficiary</th>
+      <th>Trade Details</th>
+      <th>Suggested</th>
+      <th>Pattern</th>
+      <th>Allocation</th>
+      <th>Reasoning</th>
+    </tr>
+  `;
+}
+
+function buildRow(r) {
+
+  return `
+    <td>${r.recId}</td>
+    <td>${r.groupId || ""}</td>
+    <td>${r.recordSide}</td>
+    <td>${r.currency}</td>
+    <td>${r.ledgerAccount}</td>
+    <td>${r.statementAccount}</td>
+    <td>${r.amount}</td>
+    <td>${r.debitCredit}</td>
+    <td>${r.valueDate}</td>
+    <td>${r.postDate}</td>
+    <td>${r.age}</td>
+    <td>${r.reference_1}</td>
+    <td>${r.reference_2}</td>
+    <td>${r.reference_3}</td>
+    <td>${r.reference_4}</td>
+    <td>${r.reference_5}</td>
+    <td>${r.counterpartyName}</td>
+    <td>${r.beneficiaryDetails}</td>
+    <td>${r.tradeDetails}</td>
+    <td>${r.suggestedMatch}</td>
+    <td>${r.similarityPattern || ""}</td>
+    <td>${r.recommendedAllocation || ""}</td>
+    <td>${r.allocationReasoning || ""}</td>
+  `;
+}
+
+function renderUnmatched() {
+
+  const head = document.getElementById("table-head");
+  const body = document.getElementById("table-body");
+
+  head.innerHTML = `
+    <tr>
+      <th>RecID</th>
+      <th>Side</th>
+      <th>Currency</th>
+      <th>Ledger Account</th>
+      <th>Statement Account</th>
+      <th>Amount</th>
+      <th>Debit/Credit</th>
+      <th>Value Date</th>
+      <th>Post Date</th>
+      <th>Age</th>
+      <th>Ref1</th>
+      <th>Ref2</th>
+      <th>Ref3</th>
+      <th>Ref4</th>
+      <th>Ref5</th>
+      <th>Counterparty</th>
+      <th>Beneficiary</th>
+      <th>Trade Details</th>
+    </tr>
+  `;
+
+  body.innerHTML = "";
+
+  fullData.forEach(r => {
+
+    const tr = document.createElement("tr");
+
+    if (r.suggestedMatch === "Yes") {
+      tr.classList.add("suggested-highlight");
+    }
+
+    tr.innerHTML = `
+      <td>${r.recId}</td>
+      <td>${r.recordSide}</td>
+      <td>${r.currency}</td>
+      <td>${r.ledgerAccount}</td>
+      <td>${r.statementAccount}</td>
+      <td>${r.amount}</td>
+      <td>${r.debitCredit}</td>
+      <td>${r.valueDate}</td>
+      <td>${r.postDate}</td>
+      <td>${r.age}</td>
+      <td>${r.reference_1}</td>
+      <td>${r.reference_2}</td>
+      <td>${r.reference_3}</td>
+      <td>${r.reference_4}</td>
+      <td>${r.reference_5}</td>
+      <td>${r.counterpartyName}</td>
+      <td>${r.beneficiaryDetails}</td>
+      <td>${r.tradeDetails}</td>
+    `;
+
+    body.appendChild(tr);
+  });
+}
+
+function renderSuggested() {
+
+  const head = document.getElementById("table-head");
+  const body = document.getElementById("table-body");
+
+  head.innerHTML = buildTableHeader();
+  body.innerHTML = "";
+
+  const suggestedRows = fullData.filter(r => r.suggestedMatch === "Yes");
+
+  const groupMap = {};
+
+  suggestedRows.forEach(r => {
+    if (!groupMap[r.groupId]) {
+      groupMap[r.groupId] = [];
+    }
+    groupMap[r.groupId].push(r);
+  });
+
+  Object.keys(groupMap).forEach(groupId => {
+
+    const rows = groupMap[groupId];
+    let net = 0;
+
+    rows.forEach(r => {
+
+      net += r.amount;
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = buildRow(r);
+      body.appendChild(tr);
+    });
+
+    const totalRow = document.createElement("tr");
+    totalRow.classList.add("group-total");
+
+    totalRow.innerHTML = `
+      <td colspan="6">Group ${groupId} Net</td>
+      <td colspan="17">${net}</td>
+    `;
+
+    body.appendChild(totalRow);
+  });
+}
+
+</script>
+
 </body>
 </html>

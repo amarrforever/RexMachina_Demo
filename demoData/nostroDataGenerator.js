@@ -16,6 +16,7 @@ function generateNostroDataset(config) {
 
   const dataset = [];
   let recCounter = 1;
+  let groupCounter = 1000; // numeric unique GroupIDs
 
   const allocationMap = {
     "Corporate Action proceeds received": "CAIP",
@@ -31,37 +32,47 @@ function generateNostroDataset(config) {
     return `REC-${String(recCounter++).padStart(5, "0")}`;
   }
 
-  function randomDate(daysBack = 20) {
+  function nextGroupId() {
+    return (++groupCounter).toString();
+  }
+
+  function randomDate(daysBack = 30) {
     const d = new Date(today);
     d.setDate(d.getDate() - Math.floor(rand() * daysBack));
     return d.toISOString().split("T")[0];
   }
 
-  function age(postDate) {
+  function calculateAge(postDate) {
     return Math.floor((today - new Date(postDate)) / (1000 * 60 * 60 * 24));
   }
 
-  function pushRow(common, side, amount) {
+  function pushRow(common, side, amount, debitCredit) {
     dataset.push({
       ...common,
       recordSide: side,
+      debitCredit,
       amount
     });
   }
 
-  function generateSuggestedCase(pattern) {
+  function generateSuggestedRecId(pattern) {
 
     const recId = buildRecId();
-    const currency = randomFrom(config.currencies);
-    const reasoning = pattern.allocationReasoning;
-    const dept = allocationMap[reasoning];
+    const groupId = nextGroupId(); // UNIQUE per RecID
 
+    const currency = randomFrom(config.currencies);
     const ledgerAccount = randomFrom(config.ledgerAccounts);
     const statementAccount = randomFrom(config.statementAccounts);
     const counterparty = randomFrom(config.counterparties);
 
     const postDate = randomDate();
     const valueDate = randomDate();
+    const baseAmount = Math.floor(rand() * 200000) + 10000;
+
+    const referenceValue = `REF-${Math.floor(rand() * 100000)}`;
+
+    const reasoning = pattern.allocationReasoning;
+    const dept = allocationMap[reasoning];
 
     const common = {
       recId,
@@ -72,9 +83,9 @@ function generateNostroDataset(config) {
       beneficiaryDetails: `${counterparty} Beneficiary`,
       valueDate,
       postDate,
-      age: age(postDate),
-      reference_1: `REF-${Math.floor(rand() * 10000)}`,
-      reference_2: `REF-${Math.floor(rand() * 10000)}`,
+      age: calculateAge(postDate),
+      reference_1: pattern.enforceRefMatch ? referenceValue : `REF-${Math.floor(rand() * 100000)}`,
+      reference_2: pattern.enforceRefMatch ? referenceValue : `REF-${Math.floor(rand() * 100000)}`,
       reference_3: `R3-${recId}`,
       reference_4: `R4-${recId}`,
       reference_5: `R5-${recId}`,
@@ -82,44 +93,52 @@ function generateNostroDataset(config) {
       assignedTo: dept,
       suggestedMatch: "Yes",
       similarityPattern: pattern.name,
+      groupId: groupId,
       recommendedAllocation: dept,
       allocationReasoning: reasoning,
       cardinalityType: pattern.type
     };
 
-    const baseAmount = Math.floor(rand() * 200000) + 10000;
-
+    // ----------------------------
+    // 1L1S
+    // ----------------------------
     if (pattern.type === "1L1S") {
 
+      const tolerance = Math.floor(rand() * pattern.amountTolerance);
       const ledgerAmt = baseAmount;
-      const stmtAmt = -ledgerAmt + Math.floor(rand() * pattern.amountTolerance);
+      const stmtAmt = -(ledgerAmt) + tolerance;
 
-      pushRow(common, "Ledger", ledgerAmt);
-      pushRow(common, "Statement", stmtAmt);
-
+      pushRow(common, "Ledger", ledgerAmt, "Debit");
+      pushRow(common, "Statement", stmtAmt, "Credit");
     }
 
+    // ----------------------------
+    // 1LMS
+    // ----------------------------
     else if (pattern.type === "1LMS") {
 
       const stmtCount = 2 + Math.floor(rand() * 3);
       const ledgerAmt = baseAmount;
-      let totalStmt = 0;
+
+      pushRow(common, "Ledger", ledgerAmt, "Debit");
+
+      let remaining = -ledgerAmt;
 
       for (let i = 0; i < stmtCount - 1; i++) {
-        const part = Math.floor(baseAmount / stmtCount);
-        totalStmt += part;
-        pushRow(common, "Statement", -part);
+        const part = Math.floor(ledgerAmt / stmtCount);
+        remaining -= -part;
+        pushRow(common, "Statement", -part, "Credit");
       }
 
-      const finalPart =
-        -(ledgerAmt) - totalStmt +
-        Math.floor(rand() * pattern.amountTolerance);
+      const tolerance = Math.floor(rand() * pattern.amountTolerance);
+      const finalStmt = remaining + tolerance;
 
-      pushRow(common, "Statement", finalPart);
-      pushRow(common, "Ledger", ledgerAmt);
-
+      pushRow(common, "Statement", finalStmt, "Credit");
     }
 
+    // ----------------------------
+    // MLMS
+    // ----------------------------
     else if (pattern.type === "MLMS") {
 
       const ledgerCount = 2 + Math.floor(rand() * 2);
@@ -130,46 +149,40 @@ function generateNostroDataset(config) {
       for (let i = 0; i < ledgerCount; i++) {
         const part = Math.floor(baseAmount / ledgerCount);
         totalLedger += part;
-        pushRow(common, "Ledger", part);
+        pushRow(common, "Ledger", part, "Debit");
       }
 
-      let totalStmt = 0;
+      let remaining = -totalLedger;
 
       for (let i = 0; i < stmtCount - 1; i++) {
         const part = Math.floor(totalLedger / stmtCount);
-        totalStmt += part;
-        pushRow(common, "Statement", -part);
+        remaining -= -part;
+        pushRow(common, "Statement", -part, "Credit");
       }
 
-      const finalStmt =
-        -(totalLedger) - totalStmt +
-        Math.floor(rand() * pattern.amountTolerance);
+      const tolerance = Math.floor(rand() * pattern.amountTolerance);
+      const finalStmt = remaining + tolerance;
 
-      pushRow(common, "Statement", finalStmt);
+      pushRow(common, "Statement", finalStmt, "Credit");
     }
   }
 
-  function generateManualCase() {
+  function generateManualRecId() {
 
     const recId = buildRecId();
-    const currency = randomFrom(config.currencies);
-    const ledgerAccount = randomFrom(config.ledgerAccounts);
-    const statementAccount = randomFrom(config.statementAccounts);
-
-    const postDate = randomDate(40);
 
     const common = {
       recId,
-      currency,
-      ledgerAccount,
-      statementAccount,
+      currency: randomFrom(config.currencies),
+      ledgerAccount: randomFrom(config.ledgerAccounts),
+      statementAccount: randomFrom(config.statementAccounts),
       counterpartyName: randomFrom(config.counterparties),
       beneficiaryDetails: "Unknown",
       valueDate: randomDate(),
-      postDate,
-      age: age(postDate),
-      reference_1: `X-${Math.floor(rand() * 10000)}`,
-      reference_2: `Y-${Math.floor(rand() * 10000)}`,
+      postDate: randomDate(60),
+      age: 0,
+      reference_1: `X-${Math.floor(rand() * 100000)}`,
+      reference_2: `Y-${Math.floor(rand() * 100000)}`,
       reference_3: "",
       reference_4: "",
       reference_5: "",
@@ -177,36 +190,34 @@ function generateNostroDataset(config) {
       assignedTo: "",
       suggestedMatch: "No",
       similarityPattern: null,
+      groupId: null,
       recommendedAllocation: null,
       allocationReasoning: null,
-      cardinalityType: "Manual"
+      cardinalityType: null
     };
 
     const ledgerCount = 1 + Math.floor(rand() * 3);
     const stmtCount = 1 + Math.floor(rand() * 3);
 
     for (let i = 0; i < ledgerCount; i++) {
-      pushRow(common, "Ledger", Math.floor(rand() * 200000));
+      pushRow(common, "Ledger", Math.floor(rand() * 200000), "Debit");
     }
 
     for (let i = 0; i < stmtCount; i++) {
-      pushRow(common, "Statement", -Math.floor(rand() * 200000));
+      pushRow(common, "Statement", -Math.floor(rand() * 200000), "Credit");
     }
   }
 
-  const suggestedCount = Math.floor(
-    config.totalRecIds * config.suggestedPercentage
-  );
+  const suggestedTotal = Math.floor(config.totalRecIds * config.suggestedPercentage);
+  const manualTotal = config.totalRecIds - suggestedTotal;
 
-  const manualCount = config.totalRecIds - suggestedCount;
-
-  for (let i = 0; i < suggestedCount; i++) {
+  for (let i = 0; i < suggestedTotal; i++) {
     const pattern = randomFrom(config.patterns);
-    generateSuggestedCase(pattern);
+    generateSuggestedRecId(pattern);
   }
 
-  for (let i = 0; i < manualCount; i++) {
-    generateManualCase();
+  for (let i = 0; i < manualTotal; i++) {
+    generateManualRecId();
   }
 
   return dataset;
