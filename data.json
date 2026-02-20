@@ -1,0 +1,32 @@
+{
+  "today": {
+    "total": 845,
+    "records": [
+      {
+        "txnId": "TXN001",
+        "source": "System A",
+        "counterparty": "Bank X",
+        "amount": 120000,
+        "currency": "USD",
+        "age": 2
+      }
+    ]
+  },
+  "historicalApplied": {
+    "total": 345,
+    "autoMatched": 500,
+    "records": []
+  },
+  "grouped": {
+    "total": 345,
+    "groups": [
+      {
+        "groupId": "G-01",
+        "pattern": "System A + Bank X + 2D Lag",
+        "count": 64,
+        "suggestedTreatment": "Timing"
+      }
+    ],
+    "manualRemaining": 85
+  }
+}

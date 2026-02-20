@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reconciliation – Intelligent Workflow</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- HEADER -->
+  <header class="header">
+    <div>
+      <h1>Reconciliation: XYZ</h1>
+      <div class="meta">
+        <span>Total Unmatched: <strong id="total-count">845</strong></span>
+        <span>Auto-Matched: <strong id="auto-count">0</strong></span>
+        <span>Grouped: <strong id="group-count">0</strong></span>
+      </div>
+    </div>
+
+    <!-- CONTROL PANEL -->
+    <div class="controls">
+      <button id="state-today">Today</button>
+      <button id="state-historical">Apply Historical Pattern Memory</button>
+      <button id="state-grouped">Show Structural Groups</button>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="layout">
+
+    <!-- LEFT PANEL: TABLE VIEW -->
+    <section class="table-panel">
+      <h2 id="table-title">Unmatched Transactions</h2>
+      <div class="table-container">
+        <table id="data-table">
+          <thead>
+            <tr id="table-head-row">
+              <!-- dynamically injected -->
+            </tr>
+          </thead>
+          <tbody id="table-body">
+            <!-- dynamically injected -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL: CONTEXT / INSIGHT -->
+    <aside class="insight-panel">
+      <h2>Pattern Insight</h2>
+      <div id="insight-content">
+        <p>No pattern selected.</p>
+      </div>
+    </aside>
+
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
