@@ -1,226 +1,379 @@
-// nostroDataGenerator.js
+/**
+ * ============================================================
+ * Nostro Data Generator Engine
+ * ============================================================
+ *
+ * Responsibilities:
+ *  - Generate reconciliation scopes (reconIds)
+ *  - Generate suggested groups based on patternConfig
+ *  - Generate manual records
+ *  - Enforce grouping + matching + tolerance rules
+ *  - Apply allocation logic (independent of matching)
+ *  - Emit patternMeta per record
+ *  - Produce console summary stats
+ *
+ * No UI logic here.
+ */
 
-function createRNG(seed) {
-  let value = seed % 2147483647;
-  if (value <= 0) value += 2147483646;
-  return function () {
-    value = (value * 16807) % 2147483647;
-    return (value - 1) / 2147483646;
-  };
+const generatorConfig = require("./generatorConfig");
+const patternConfig = require("./patternConfig");
+
+/* ============================================================
+   Utility Helpers
+============================================================ */
+
+function randomInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-function generateNostroDataset(config) {
+function randomChoice(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
 
-  const rand = createRNG(config.seed);
-  const today = new Date(config.today);
+function pad(num, size) {
+  return String(num).padStart(size, "0");
+}
 
-  const dataset = [];
-  let recCounter = 1;
-  let groupCounter = 1000; // numeric unique GroupIDs
+function randomAmount(base = 100000) {
+  return randomInt(1000, base);
+}
 
-  const allocationMap = {
-    "Corporate Action proceeds received": "CAIP",
-    "Trade settlement cash movement": "TSET",
-    "Funding Transfer between accounts": "TRSY"
-  };
+function todayMinus(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().split("T")[0];
+}
 
-  function randomFrom(arr) {
-    return arr[Math.floor(rand() * arr.length)];
-  }
+/* ============================================================
+   Recon Scope Generator
+============================================================ */
 
-  function buildRecId() {
-    return `REC-${String(recCounter++).padStart(5, "0")}`;
-  }
+function generateReconScopes(count) {
 
-  function nextGroupId() {
-    return (++groupCounter).toString();
-  }
+  const currencies = ["USD", "GBP", "EUR", "HKD"];
+  const agentBanks = ["CITI", "JPM", "HSBC", "DB", "BNY"];
 
-  function randomDate(daysBack = 30) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - Math.floor(rand() * daysBack));
-    return d.toISOString().split("T")[0];
-  }
+  const scopes = [];
 
-  function calculateAge(postDate) {
-    return Math.floor((today - new Date(postDate)) / (1000 * 60 * 60 * 24));
-  }
+  for (let i = 1; i <= count; i++) {
 
-  function pushRow(common, side, amount, debitCredit) {
-    dataset.push({
-      ...common,
-      recordSide: side,
-      debitCredit,
-      amount
+    const currency = randomChoice(currencies);
+    const agentBank = randomChoice(agentBanks);
+
+    scopes.push({
+      reconId: `RECON_${pad(i, 3)}`,
+      ledgerAccount: `${randomInt(100000, 999999)}-${currency}`,
+      statementAccount: `${randomInt(10000000, 99999999)}`,
+      currency,
+      agentBank
     });
   }
 
-  function generateSuggestedRecId(pattern) {
+  return scopes;
+}
 
-    const recId = buildRecId();
-    const groupId = nextGroupId(); // UNIQUE per RecID
+/* ============================================================
+   Weighted Pattern Selection
+============================================================ */
 
-    const currency = randomFrom(config.currencies);
-    const ledgerAccount = randomFrom(config.ledgerAccounts);
-    const statementAccount = randomFrom(config.statementAccounts);
-    const counterparty = randomFrom(config.counterparties);
+function selectPattern(patterns) {
+  const totalWeight = patterns.reduce((sum, p) => sum + p.weight, 0);
+  const rand = Math.random() * totalWeight;
 
-    const postDate = randomDate();
-    const valueDate = randomDate();
-    const baseAmount = Math.floor(rand() * 200000) + 10000;
+  let cumulative = 0;
 
-    const referenceValue = `REF-${Math.floor(rand() * 100000)}`;
+  for (let pattern of patterns) {
+    cumulative += pattern.weight;
+    if (rand <= cumulative) return pattern;
+  }
 
-    const reasoning = pattern.allocationReasoning;
-    const dept = allocationMap[reasoning];
+  return patterns[0];
+}
 
-    const common = {
-      recId,
-      currency,
-      ledgerAccount,
-      statementAccount,
-      counterpartyName: counterparty,
-      beneficiaryDetails: `${counterparty} Beneficiary`,
-      valueDate,
-      postDate,
-      age: calculateAge(postDate),
-      reference_1: pattern.enforceRefMatch ? referenceValue : `REF-${Math.floor(rand() * 100000)}`,
-      reference_2: pattern.enforceRefMatch ? referenceValue : `REF-${Math.floor(rand() * 100000)}`,
-      reference_3: `R3-${recId}`,
-      reference_4: `R4-${recId}`,
-      reference_5: `R5-${recId}`,
-      tradeDetails: reasoning,
-      assignedTo: dept,
+/* ============================================================
+   Fuzzy Mutation
+============================================================ */
+
+function mutateRef(value, strength) {
+  if (!generatorConfig.enableFuzzy) return value;
+
+  let result = value;
+
+  const mutations = [
+    v => v.replace("1", "I"),
+    v => v.replace("5", "S"),
+    v => v.replace("-", ""),
+    v => v.slice(0, -1)
+  ];
+
+  for (let i = 0; i < strength; i++) {
+    const mutation = randomChoice(mutations);
+    result = mutation(result);
+  }
+
+  return result;
+}
+
+/* ============================================================
+   Allocation Engine
+============================================================ */
+
+function determineAllocation(tradeDetails) {
+
+  const map = [
+    { key: "DIV", value: "CAIP", reason: "Corporate Action proceeds detected" },
+    { key: "COUPON", value: "FIIP", reason: "Fixed income coupon receipt" },
+    { key: "FX", value: "FXIP", reason: "FX settlement detected" },
+    { key: "MARGIN", value: "TREAS", reason: "Margin related movement" },
+    { key: "FEE", value: "OPEX", reason: "Operational fee posting" }
+  ];
+
+  for (let rule of map) {
+    if (tradeDetails.includes(rule.key)) {
+      return { allocation: rule.value, reasoning: rule.reason };
+    }
+  }
+
+  return { allocation: null, reasoning: null };
+}
+
+/* ============================================================
+   Suggested Group Generator
+============================================================ */
+
+function generateSuggestedGroup(scope, pattern, recordCounter, groupId) {
+
+  const groupRecords = [];
+
+  const ledgerCount = randomInt(
+    pattern.cardinality.ledger.min,
+    pattern.cardinality.ledger.max
+  );
+
+  const statementCount = randomInt(
+    pattern.cardinality.statement.min,
+    pattern.cardinality.statement.max
+  );
+
+  const totalLedger = [];
+  const totalStatement = [];
+
+  const baseRef = `TRD-${randomInt(10000, 99999)}`;
+  const groupingValue = pattern.grouping
+    ? `GRP-${randomInt(1000, 9999)}`
+    : null;
+
+  let sumLedger = 0;
+
+  for (let i = 0; i < ledgerCount; i++) {
+    const amt = randomAmount();
+    sumLedger += amt;
+    totalLedger.push(amt);
+  }
+
+  let remaining = sumLedger;
+
+  for (let i = 0; i < statementCount; i++) {
+    if (i === statementCount - 1) {
+      totalStatement.push(remaining);
+    } else {
+      const part = randomInt(1000, remaining - 1000);
+      totalStatement.push(part);
+      remaining -= part;
+    }
+  }
+
+  // Apply tolerance
+  const tolerance = randomInt(0, pattern.amountTolerance);
+  totalStatement[0] += tolerance;
+
+  const tradeDetailsOptions = ["DIV", "COUPON", "FX", "MARGIN", "FEE"];
+  const tradeDetails = randomChoice(tradeDetailsOptions);
+
+  const allocationInfo = determineAllocation(tradeDetails);
+
+  // Ledger Records
+  for (let amt of totalLedger) {
+    groupRecords.push({
+      recordId: `R${pad(recordCounter.value++, 9)}`,
+      reconId: scope.reconId,
+      ledgerAccount: scope.ledgerAccount,
+      statementAccount: scope.statementAccount,
+      recordSide: "Ledger",
+      currency: scope.currency,
+      amount: amt,
+      debitCredit: amt >= 0 ? "Debit" : "Credit",
+      valueDate: todayMinus(randomInt(0, 5)),
+      postDate: todayMinus(randomInt(0, generatorConfig.maxAgeDays)),
+      age: randomInt(0, generatorConfig.maxAgeDays),
+      reference_1: baseRef,
+      reference_2: `ALT-${randomInt(1000, 9999)}`,
+      reference_3: groupingValue,
+      reference_4: groupingValue,
+      reference_5: `REF-${randomInt(1000, 9999)}`,
+      counterpartyName: "GLOBAL FUND",
+      beneficiaryDetails: "Beneficiary A",
+      tradeDetails,
+      assignedTo: null,
+      recommendedAllocation: allocationInfo.allocation,
+      allocationReasoning: allocationInfo.reason,
       suggestedMatch: "Yes",
-      similarityPattern: pattern.name,
-      groupId: groupId,
-      recommendedAllocation: dept,
-      allocationReasoning: reasoning,
-      cardinalityType: pattern.type
-    };
-
-    // ----------------------------
-    // 1L1S
-    // ----------------------------
-    if (pattern.type === "1L1S") {
-
-      const tolerance = Math.floor(rand() * pattern.amountTolerance);
-      const ledgerAmt = baseAmount;
-      const stmtAmt = -(ledgerAmt) + tolerance;
-
-      pushRow(common, "Ledger", ledgerAmt, "Debit");
-      pushRow(common, "Statement", stmtAmt, "Credit");
-    }
-
-    // ----------------------------
-    // 1LMS
-    // ----------------------------
-    else if (pattern.type === "1LMS") {
-
-      const stmtCount = 2 + Math.floor(rand() * 3);
-      const ledgerAmt = baseAmount;
-
-      pushRow(common, "Ledger", ledgerAmt, "Debit");
-
-      let remaining = -ledgerAmt;
-
-      for (let i = 0; i < stmtCount - 1; i++) {
-        const part = Math.floor(ledgerAmt / stmtCount);
-        remaining -= -part;
-        pushRow(common, "Statement", -part, "Credit");
+      groupId,
+      patternMeta: {
+        type: pattern.type,
+        amountTolerance: pattern.amountTolerance,
+        grouping: pattern.grouping,
+        matching: pattern.matching
       }
+    });
+  }
 
-      const tolerance = Math.floor(rand() * pattern.amountTolerance);
-      const finalStmt = remaining + tolerance;
+  // Statement Records
+  for (let amt of totalStatement) {
 
-      pushRow(common, "Statement", finalStmt, "Credit");
+    let statementRef = baseRef;
+
+    if (pattern.matching.refMatch &&
+        pattern.matching.refMatch.mode === "fuzzy") {
+      statementRef = mutateRef(baseRef, generatorConfig.fuzzyMutationStrength);
     }
 
-    // ----------------------------
-    // MLMS
-    // ----------------------------
-    else if (pattern.type === "MLMS") {
-
-      const ledgerCount = 2 + Math.floor(rand() * 2);
-      const stmtCount = 2 + Math.floor(rand() * 2);
-
-      let totalLedger = 0;
-
-      for (let i = 0; i < ledgerCount; i++) {
-        const part = Math.floor(baseAmount / ledgerCount);
-        totalLedger += part;
-        pushRow(common, "Ledger", part, "Debit");
+    groupRecords.push({
+      recordId: `R${pad(recordCounter.value++, 9)}`,
+      reconId: scope.reconId,
+      ledgerAccount: scope.ledgerAccount,
+      statementAccount: scope.statementAccount,
+      recordSide: "Statement",
+      currency: scope.currency,
+      amount: -amt,
+      debitCredit: amt >= 0 ? "Credit" : "Debit",
+      valueDate: todayMinus(randomInt(0, 5)),
+      postDate: todayMinus(randomInt(0, generatorConfig.maxAgeDays)),
+      age: randomInt(0, generatorConfig.maxAgeDays),
+      reference_1: statementRef,
+      reference_2: statementRef,
+      reference_3: groupingValue,
+      reference_4: groupingValue,
+      reference_5: `REF-${randomInt(1000, 9999)}`,
+      counterpartyName: "GLOBAL FUND",
+      beneficiaryDetails: "Beneficiary A",
+      tradeDetails,
+      assignedTo: null,
+      recommendedAllocation: allocationInfo.allocation,
+      allocationReasoning: allocationInfo.reason,
+      suggestedMatch: "Yes",
+      groupId,
+      patternMeta: {
+        type: pattern.type,
+        amountTolerance: pattern.amountTolerance,
+        grouping: pattern.grouping,
+        matching: pattern.matching
       }
+    });
+  }
 
-      let remaining = -totalLedger;
+  return groupRecords;
+}
 
-      for (let i = 0; i < stmtCount - 1; i++) {
-        const part = Math.floor(totalLedger / stmtCount);
-        remaining -= -part;
-        pushRow(common, "Statement", -part, "Credit");
-      }
+/* ============================================================
+   Manual Record Generator
+============================================================ */
 
-      const tolerance = Math.floor(rand() * pattern.amountTolerance);
-      const finalStmt = remaining + tolerance;
+function generateManualRecord(scope, recordCounter) {
 
-      pushRow(common, "Statement", finalStmt, "Credit");
+  const tradeDetailsOptions = ["DIV", "COUPON", "FX", "MARGIN", "FEE", "OTHER"];
+  const tradeDetails = randomChoice(tradeDetailsOptions);
+
+  const allocationInfo = determineAllocation(tradeDetails);
+
+  const assignAllocation =
+    Math.random() * 100 < generatorConfig.manualAllocationPercentage;
+
+  return {
+    recordId: `R${pad(recordCounter.value++, 9)}`,
+    reconId: scope.reconId,
+    ledgerAccount: scope.ledgerAccount,
+    statementAccount: scope.statementAccount,
+    recordSide: randomChoice(["Ledger", "Statement"]),
+    currency: scope.currency,
+    amount: randomAmount(),
+    debitCredit: randomChoice(["Debit", "Credit"]),
+    valueDate: todayMinus(randomInt(0, 5)),
+    postDate: todayMinus(randomInt(0, generatorConfig.maxAgeDays)),
+    age: randomInt(0, generatorConfig.maxAgeDays),
+    reference_1: `MAN-${randomInt(1000, 9999)}`,
+    reference_2: `MAN-${randomInt(1000, 9999)}`,
+    reference_3: null,
+    reference_4: null,
+    reference_5: null,
+    counterpartyName: "MISC ENTITY",
+    beneficiaryDetails: "Manual Beneficiary",
+    tradeDetails,
+    assignedTo: null,
+    recommendedAllocation: assignAllocation ? allocationInfo.allocation : null,
+    allocationReasoning: assignAllocation ? allocationInfo.reason : null,
+    suggestedMatch: "No",
+    groupId: null,
+    patternMeta: null
+  };
+}
+
+/* ============================================================
+   Main Generation Function
+============================================================ */
+
+function generateDataset() {
+
+  const dataset = [];
+  const scopes = generateReconScopes(generatorConfig.totalReconIds);
+
+  const recordCounter = { value: 1 };
+  const targetSuggested =
+    Math.floor(generatorConfig.totalRecords *
+      (generatorConfig.suggestedPercentage / 100));
+
+  let suggestedCount = 0;
+  let groupCounter = 0;
+
+  while (dataset.length < generatorConfig.totalRecords) {
+
+    const scope = randomChoice(scopes);
+
+    if (suggestedCount < targetSuggested) {
+
+      const pattern = selectPattern(patternConfig.patterns);
+      const groupId = randomInt(100000, 999999);
+
+      const group = generateSuggestedGroup(
+        scope,
+        pattern,
+        recordCounter,
+        groupId
+      );
+
+      dataset.push(...group);
+      suggestedCount += group.length;
+      groupCounter++;
+
+    } else {
+
+      dataset.push(generateManualRecord(scope, recordCounter));
     }
   }
 
-  function generateManualRecId() {
+  /* ================= Summary Logging ================= */
 
-    const recId = buildRecId();
-
-    const common = {
-      recId,
-      currency: randomFrom(config.currencies),
-      ledgerAccount: randomFrom(config.ledgerAccounts),
-      statementAccount: randomFrom(config.statementAccounts),
-      counterpartyName: randomFrom(config.counterparties),
-      beneficiaryDetails: "Unknown",
-      valueDate: randomDate(),
-      postDate: randomDate(60),
-      age: 0,
-      reference_1: `X-${Math.floor(rand() * 100000)}`,
-      reference_2: `Y-${Math.floor(rand() * 100000)}`,
-      reference_3: "",
-      reference_4: "",
-      reference_5: "",
-      tradeDetails: "",
-      assignedTo: "",
-      suggestedMatch: "No",
-      similarityPattern: null,
-      groupId: null,
-      recommendedAllocation: null,
-      allocationReasoning: null,
-      cardinalityType: null
-    };
-
-    const ledgerCount = 1 + Math.floor(rand() * 3);
-    const stmtCount = 1 + Math.floor(rand() * 3);
-
-    for (let i = 0; i < ledgerCount; i++) {
-      pushRow(common, "Ledger", Math.floor(rand() * 200000), "Debit");
-    }
-
-    for (let i = 0; i < stmtCount; i++) {
-      pushRow(common, "Statement", -Math.floor(rand() * 200000), "Credit");
-    }
-  }
-
-  const suggestedTotal = Math.floor(config.totalRecIds * config.suggestedPercentage);
-  const manualTotal = config.totalRecIds - suggestedTotal;
-
-  for (let i = 0; i < suggestedTotal; i++) {
-    const pattern = randomFrom(config.patterns);
-    generateSuggestedRecId(pattern);
-  }
-
-  for (let i = 0; i < manualTotal; i++) {
-    generateManualRecId();
-  }
+  console.log("--------------------------------------------------");
+  console.log("Nostro Dataset Generation Summary");
+  console.log("--------------------------------------------------");
+  console.log("Total Records:", dataset.length);
+  console.log("Suggested Records:", dataset.filter(r => r.suggestedMatch === "Yes").length);
+  console.log("Manual Records:", dataset.filter(r => r.suggestedMatch === "No").length);
+  console.log("Suggested Groups:", groupCounter);
+  console.log("Recon Scopes:", scopes.length);
+  console.log("--------------------------------------------------");
 
   return dataset;
 }
 
-module.exports = { generateNostroDataset };
+module.exports = { generateDataset };
