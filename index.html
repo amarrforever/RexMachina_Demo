@@ -107,6 +107,10 @@ tr:hover .row-action {
   font-size: 11px;
   cursor: pointer;
 }
+
+.ref-match {
+  background-color: #e6f2ff; /* subtle blue */
+}
 </style>
 </head>
 <body>
@@ -344,6 +348,28 @@ function renderSuggested() {
 
   Object.values(groupMap).forEach(groupRows => {
 
+    // Strict cross-side consistency check
+const refColumns = ["reference_1", "reference_2", "reference_3", "reference_4", "reference_5"];
+const consistentRefs = {};
+
+const hasLedger = groupRows.some(r => r.recordSide === "Ledger");
+const hasStatement = groupRows.some(r => r.recordSide === "Statement");
+
+refColumns.forEach(col => {
+
+  const values = groupRows.map(r => r[col]).filter(v => v);
+
+  if (values.length !== groupRows.length) {
+    consistentRefs[col] = false;
+    return;
+  }
+
+  const firstVal = values[0];
+  const allSame = values.every(v => v === firstVal);
+
+  consistentRefs[col] = hasLedger && hasStatement && allSame;
+});
+
     let net = 0;
 
     groupRows.forEach((r, index) => {
@@ -351,6 +377,12 @@ function renderSuggested() {
       net += r.amount;
 
       const tr = document.createElement("tr");
+
+      const refCells = refColumns.map(col => {
+      const val = r[col] || "";
+      const highlight = consistentRefs[col] ? "ref-match" : "";
+      return `<td class="${highlight}">${val}</td>`;
+    });
 
       tr.innerHTML = `
         <td>${index === 0 ? "▶ " : ""}${r.recId}</td>
@@ -363,11 +395,7 @@ function renderSuggested() {
         <td>${r.valueDate}</td>
         <td>${r.postDate}</td>
         <td>${r.age}</td>
-        <td>${r.reference_1}</td>
-        <td>${r.reference_2}</td>
-        <td>${r.reference_3}</td>
-        <td>${r.reference_4}</td>
-        <td>${r.reference_5}</td>
+        ${refCells.join("")}
         <td>${r.counterpartyName}</td>
         <td>${r.beneficiaryDetails}</td>
         <td>${r.tradeDetails}</td>
@@ -382,7 +410,6 @@ function renderSuggested() {
       body.appendChild(tr);
     });
 
-    // Net row with hover-only buttons
     const totalRow = document.createElement("tr");
     totalRow.classList.add("net-row");
     totalRow.style.backgroundColor = "#fafafa";
@@ -410,7 +437,6 @@ function renderSuggested() {
     const divider = document.createElement("tr");
     divider.innerHTML = `<td colspan="19" style="border-bottom:2px solid #ddd;"></td>`;
     body.appendChild(divider);
-
   });
 }
 
