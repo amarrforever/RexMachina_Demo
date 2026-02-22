@@ -111,6 +111,12 @@ tr:hover .row-action {
 .ref-match {
   background-color: #e6f2ff; /* subtle blue */
 }
+
+.net-row {
+  border-top: 2px solid #bbb;
+  background-color: #f3f6fa;
+  font-weight: bold;
+}
 </style>
 </head>
 <body>
@@ -246,15 +252,15 @@ function renderUnmatched() {
   const head = document.getElementById("table-head");
   const body = document.getElementById("table-body");
 
+  // Header aligned to Suggested (minus Action column)
   head.innerHTML = `
     <tr>
       <th>RecID</th>
       <th>Side</th>
       <th>Currency</th>
-      <th>Ledger Account</th>
-      <th>Statement Account</th>
+      <th>Account</th>
       <th>Amount</th>
-      <th>Debit/Credit</th>
+      <th>D/C</th>
       <th>Value Date</th>
       <th>Post Date</th>
       <th>Age</th>
@@ -271,30 +277,31 @@ function renderUnmatched() {
 
   body.innerHTML = "";
 
+  // SHOW EVERYTHING — no suggested filtering
   fullData.forEach(r => {
 
     const tr = document.createElement("tr");
 
-    if (r.suggestedMatch === "Yes") {
-      tr.classList.add("suggested-highlight");
-    }
+    const account =
+      r.recordSide === "Ledger"
+        ? r.ledgerAccount
+        : r.statementAccount;
 
     tr.innerHTML = `
       <td>${r.recId}</td>
       <td>${r.recordSide}</td>
       <td>${r.currency}</td>
-      <td>${r.ledgerAccount}</td>
-      <td>${r.statementAccount}</td>
+      <td>${account}</td>
       <td>${r.amount}</td>
       <td>${r.debitCredit}</td>
       <td>${r.valueDate}</td>
       <td>${r.postDate}</td>
       <td>${r.age}</td>
-      <td>${r.reference_1}</td>
-      <td>${r.reference_2}</td>
-      <td>${r.reference_3}</td>
-      <td>${r.reference_4}</td>
-      <td>${r.reference_5}</td>
+      <td>${r.reference_1 || ""}</td>
+      <td>${r.reference_2 || ""}</td>
+      <td>${r.reference_3 || ""}</td>
+      <td>${r.reference_4 || ""}</td>
+      <td>${r.reference_5 || ""}</td>
       <td>${r.counterpartyName}</td>
       <td>${r.beneficiaryDetails}</td>
       <td>${r.tradeDetails}</td>
@@ -302,6 +309,7 @@ function renderUnmatched() {
 
     body.appendChild(tr);
   });
+
 }
 
 function renderSuggested() {
@@ -309,15 +317,15 @@ function renderSuggested() {
   const head = document.getElementById("table-head");
   const body = document.getElementById("table-body");
 
+  // ---- Build Header (Aligned to new data model) ----
   head.innerHTML = `
     <tr>
       <th>RecID</th>
       <th>Side</th>
       <th>Currency</th>
-      <th>Ledger Account</th>
-      <th>Statement Account</th>
+      <th>Account</th>
       <th>Amount</th>
-      <th>Debit/Credit</th>
+      <th>D/C</th>
       <th>Value Date</th>
       <th>Post Date</th>
       <th>Age</th>
@@ -335,10 +343,11 @@ function renderSuggested() {
 
   body.innerHTML = "";
 
+  // ---- Filter only suggested records ----
   const suggestedRows = fullData.filter(r => r.suggestedMatch === "Yes");
 
+  // ---- Group by groupId ----
   const groupMap = {};
-
   suggestedRows.forEach(r => {
     if (!groupMap[r.groupId]) {
       groupMap[r.groupId] = [];
@@ -346,50 +355,65 @@ function renderSuggested() {
     groupMap[r.groupId].push(r);
   });
 
+  // ---- Render each group ----
   Object.values(groupMap).forEach(groupRows => {
-
-    // Strict cross-side consistency check
-const refColumns = ["reference_1", "reference_2", "reference_3", "reference_4", "reference_5"];
-const consistentRefs = {};
-
-const hasLedger = groupRows.some(r => r.recordSide === "Ledger");
-const hasStatement = groupRows.some(r => r.recordSide === "Statement");
-
-refColumns.forEach(col => {
-
-  const values = groupRows.map(r => r[col]).filter(v => v);
-
-  if (values.length !== groupRows.length) {
-    consistentRefs[col] = false;
-    return;
-  }
-
-  const firstVal = values[0];
-  const allSame = values.every(v => v === firstVal);
-
-  consistentRefs[col] = hasLedger && hasStatement && allSame;
-});
 
     let net = 0;
 
+    // Cross-side strict reference consistency check
+    const refColumns = [
+      "reference_1",
+      "reference_2",
+      "reference_3",
+      "reference_4",
+      "reference_5"
+    ];
+
+    const consistentRefs = {};
+
+    const hasLedger = groupRows.some(r => r.recordSide === "Ledger");
+    const hasStatement = groupRows.some(r => r.recordSide === "Statement");
+
+    refColumns.forEach(col => {
+
+      const values = groupRows.map(r => r[col]).filter(v => v);
+
+      if (values.length !== groupRows.length) {
+        consistentRefs[col] = false;
+        return;
+      }
+
+      const firstVal = values[0];
+      const allSame = values.every(v => v === firstVal);
+
+      consistentRefs[col] = hasLedger && hasStatement && allSame;
+    });
+
+    // ---- Render records inside group ----
     groupRows.forEach((r, index) => {
 
       net += r.amount;
 
       const tr = document.createElement("tr");
 
+      // Determine side-driven account
+      const account =
+        r.recordSide === "Ledger"
+          ? r.ledgerAccount
+          : r.statementAccount;
+
+      // Build reference cells with consistency highlighting
       const refCells = refColumns.map(col => {
-      const val = r[col] || "";
-      const highlight = consistentRefs[col] ? "ref-match" : "";
-      return `<td class="${highlight}">${val}</td>`;
-    });
+        const val = r[col] || "";
+        const highlight = consistentRefs[col] ? "ref-match" : "";
+        return `<td class="${highlight}">${val}</td>`;
+      });
 
       tr.innerHTML = `
         <td>${index === 0 ? "▶ " : ""}${r.recId}</td>
         <td>${r.recordSide}</td>
         <td>${r.currency}</td>
-        <td>${r.ledgerAccount}</td>
-        <td>${r.statementAccount}</td>
+        <td>${account}</td>
         <td>${r.amount}</td>
         <td>${r.debitCredit}</td>
         <td>${r.valueDate}</td>
@@ -410,14 +434,20 @@ refColumns.forEach(col => {
       body.appendChild(tr);
     });
 
+    // ---- Net row (structural closure only) ----
     const totalRow = document.createElement("tr");
     totalRow.classList.add("net-row");
-    totalRow.style.backgroundColor = "#fafafa";
-    totalRow.style.borderTop = "2px solid #ccc";
+
+    // Balanced vs residual visual cue (no text dumping)
+    if (Math.abs(net) < 0.02) {
+      totalRow.style.borderLeft = "4px solid #28a745";
+    } else {
+      totalRow.style.borderLeft = "4px solid #ffc107";
+    }
 
     totalRow.innerHTML = `
-      <td colspan="5"><strong>Net Amount</strong></td>
-      <td colspan="2"><strong>${net}</strong></td>
+      <td colspan="4"><strong>Net</strong></td>
+      <td colspan="2"><strong>${net.toFixed(2)}</strong></td>
       <td colspan="12">
         <span class="net-actions">
           <button class="action-btn"
@@ -434,10 +464,13 @@ refColumns.forEach(col => {
 
     body.appendChild(totalRow);
 
+    // Spacer row for visual separation
     const divider = document.createElement("tr");
-    divider.innerHTML = `<td colspan="19" style="border-bottom:2px solid #ddd;"></td>`;
+    divider.innerHTML = `<td colspan="18" style="border-bottom:2px solid #ddd;"></td>`;
     body.appendChild(divider);
+
   });
+
 }
 
 function approveGroup(groupId) {
