@@ -1,18 +1,15 @@
 /**
  * ============================================================
- * Nostro Data Generator Engine
+ * Nostro Data Generator Engine (UI-Aligned Version)
  * ============================================================
  *
- * Responsibilities:
- *  - Generate reconciliation scopes (reconIds)
- *  - Generate suggested groups based on patternConfig
- *  - Generate manual records
- *  - Enforce grouping + matching + tolerance rules
- *  - Apply allocation logic (independent of matching)
- *  - Emit patternMeta per record
- *  - Produce console summary stats
+ * Models how records appear inside the reconciliation system.
  *
- * No UI logic here.
+ * Key Principles:
+ *  - Ops filters by reconId (account pair scope)
+ *  - Each record shows only one account (based on recordSide)
+ *  - Suggested grouping strictly within reconId
+ *  - Matching + allocation intelligence simulated
  */
 
 const generatorConfig = require("./generatorConfig");
@@ -34,8 +31,8 @@ function pad(num, size) {
   return String(num).padStart(size, "0");
 }
 
-function randomAmount(base = 100000) {
-  return randomInt(1000, base);
+function randomAmount(max = 150000) {
+  return randomInt(1000, max);
 }
 
 function todayMinus(days) {
@@ -46,6 +43,7 @@ function todayMinus(days) {
 
 /* ============================================================
    Recon Scope Generator
+   (Internal only – not exposed per record)
 ============================================================ */
 
 function generateReconScopes(count) {
@@ -58,14 +56,13 @@ function generateReconScopes(count) {
   for (let i = 1; i <= count; i++) {
 
     const currency = randomChoice(currencies);
-    const agentBank = randomChoice(agentBanks);
 
     scopes.push({
       reconId: `RECON_${pad(i, 3)}`,
       ledgerAccount: `${randomInt(100000, 999999)}-${currency}`,
       statementAccount: `${randomInt(10000000, 99999999)}`,
       currency,
-      agentBank
+      agentBank: randomChoice(agentBanks)
     });
   }
 
@@ -107,8 +104,7 @@ function mutateRef(value, strength) {
   ];
 
   for (let i = 0; i < strength; i++) {
-    const mutation = randomChoice(mutations);
-    result = mutation(result);
+    result = randomChoice(mutations)(result);
   }
 
   return result;
@@ -120,7 +116,7 @@ function mutateRef(value, strength) {
 
 function determineAllocation(tradeDetails) {
 
-  const map = [
+  const rules = [
     { key: "DIV", value: "CAIP", reason: "Corporate Action proceeds detected" },
     { key: "COUPON", value: "FIIP", reason: "Fixed income coupon receipt" },
     { key: "FX", value: "FXIP", reason: "FX settlement detected" },
@@ -128,7 +124,7 @@ function determineAllocation(tradeDetails) {
     { key: "FEE", value: "OPEX", reason: "Operational fee posting" }
   ];
 
-  for (let rule of map) {
+  for (let rule of rules) {
     if (tradeDetails.includes(rule.key)) {
       return { allocation: rule.value, reasoning: rule.reason };
     }
@@ -143,7 +139,7 @@ function determineAllocation(tradeDetails) {
 
 function generateSuggestedGroup(scope, pattern, recordCounter, groupId) {
 
-  const groupRecords = [];
+  const records = [];
 
   const ledgerCount = randomInt(
     pattern.cardinality.ledger.min,
@@ -155,54 +151,52 @@ function generateSuggestedGroup(scope, pattern, recordCounter, groupId) {
     pattern.cardinality.statement.max
   );
 
-  const totalLedger = [];
-  const totalStatement = [];
-
   const baseRef = `TRD-${randomInt(10000, 99999)}`;
   const groupingValue = pattern.grouping
     ? `GRP-${randomInt(1000, 9999)}`
     : null;
 
   let sumLedger = 0;
+  const ledgerAmounts = [];
 
   for (let i = 0; i < ledgerCount; i++) {
     const amt = randomAmount();
+    ledgerAmounts.push(amt);
     sumLedger += amt;
-    totalLedger.push(amt);
   }
 
+  const statementAmounts = [];
   let remaining = sumLedger;
 
   for (let i = 0; i < statementCount; i++) {
     if (i === statementCount - 1) {
-      totalStatement.push(remaining);
+      statementAmounts.push(remaining);
     } else {
       const part = randomInt(1000, remaining - 1000);
-      totalStatement.push(part);
+      statementAmounts.push(part);
       remaining -= part;
     }
   }
 
   // Apply tolerance
   const tolerance = randomInt(0, pattern.amountTolerance);
-  totalStatement[0] += tolerance;
+  statementAmounts[0] += tolerance;
 
   const tradeDetailsOptions = ["DIV", "COUPON", "FX", "MARGIN", "FEE"];
   const tradeDetails = randomChoice(tradeDetailsOptions);
-
   const allocationInfo = determineAllocation(tradeDetails);
 
-  // Ledger Records
-  for (let amt of totalLedger) {
-    groupRecords.push({
+  /* -------- Ledger Records -------- */
+
+  for (let amt of ledgerAmounts) {
+    records.push({
       recordId: `R${pad(recordCounter.value++, 9)}`,
       reconId: scope.reconId,
-      ledgerAccount: scope.ledgerAccount,
-      statementAccount: scope.statementAccount,
+      account: scope.ledgerAccount,
       recordSide: "Ledger",
       currency: scope.currency,
       amount: amt,
-      debitCredit: amt >= 0 ? "Debit" : "Credit",
+      debitCredit: "Debit",
       valueDate: todayMinus(randomInt(0, 5)),
       postDate: todayMinus(randomInt(0, generatorConfig.maxAgeDays)),
       age: randomInt(0, generatorConfig.maxAgeDays),
@@ -228,30 +222,30 @@ function generateSuggestedGroup(scope, pattern, recordCounter, groupId) {
     });
   }
 
-  // Statement Records
-  for (let amt of totalStatement) {
+  /* -------- Statement Records -------- */
 
-    let statementRef = baseRef;
+  for (let amt of statementAmounts) {
+
+    let stmtRef = baseRef;
 
     if (pattern.matching.refMatch &&
         pattern.matching.refMatch.mode === "fuzzy") {
-      statementRef = mutateRef(baseRef, generatorConfig.fuzzyMutationStrength);
+      stmtRef = mutateRef(baseRef, generatorConfig.fuzzyMutationStrength);
     }
 
-    groupRecords.push({
+    records.push({
       recordId: `R${pad(recordCounter.value++, 9)}`,
       reconId: scope.reconId,
-      ledgerAccount: scope.ledgerAccount,
-      statementAccount: scope.statementAccount,
+      account: scope.statementAccount,
       recordSide: "Statement",
       currency: scope.currency,
       amount: -amt,
-      debitCredit: amt >= 0 ? "Credit" : "Debit",
+      debitCredit: "Credit",
       valueDate: todayMinus(randomInt(0, 5)),
       postDate: todayMinus(randomInt(0, generatorConfig.maxAgeDays)),
       age: randomInt(0, generatorConfig.maxAgeDays),
-      reference_1: statementRef,
-      reference_2: statementRef,
+      reference_1: stmtRef,
+      reference_2: stmtRef,
       reference_3: groupingValue,
       reference_4: groupingValue,
       reference_5: `REF-${randomInt(1000, 9999)}`,
@@ -272,7 +266,7 @@ function generateSuggestedGroup(scope, pattern, recordCounter, groupId) {
     });
   }
 
-  return groupRecords;
+  return records;
 }
 
 /* ============================================================
@@ -283,18 +277,20 @@ function generateManualRecord(scope, recordCounter) {
 
   const tradeDetailsOptions = ["DIV", "COUPON", "FX", "MARGIN", "FEE", "OTHER"];
   const tradeDetails = randomChoice(tradeDetailsOptions);
-
   const allocationInfo = determineAllocation(tradeDetails);
 
   const assignAllocation =
     Math.random() * 100 < generatorConfig.manualAllocationPercentage;
 
+  const side = randomChoice(["Ledger", "Statement"]);
+
   return {
     recordId: `R${pad(recordCounter.value++, 9)}`,
     reconId: scope.reconId,
-    ledgerAccount: scope.ledgerAccount,
-    statementAccount: scope.statementAccount,
-    recordSide: randomChoice(["Ledger", "Statement"]),
+    account: side === "Ledger"
+      ? scope.ledgerAccount
+      : scope.statementAccount,
+    recordSide: side,
     currency: scope.currency,
     amount: randomAmount(),
     debitCredit: randomChoice(["Debit", "Credit"]),
@@ -319,7 +315,7 @@ function generateManualRecord(scope, recordCounter) {
 }
 
 /* ============================================================
-   Main Generation Function
+   Main Dataset Generator
 ============================================================ */
 
 function generateDataset() {
@@ -328,6 +324,7 @@ function generateDataset() {
   const scopes = generateReconScopes(generatorConfig.totalReconIds);
 
   const recordCounter = { value: 1 };
+
   const targetSuggested =
     Math.floor(generatorConfig.totalRecords *
       (generatorConfig.suggestedPercentage / 100));
@@ -360,8 +357,6 @@ function generateDataset() {
       dataset.push(generateManualRecord(scope, recordCounter));
     }
   }
-
-  /* ================= Summary Logging ================= */
 
   console.log("--------------------------------------------------");
   console.log("Nostro Dataset Generation Summary");
